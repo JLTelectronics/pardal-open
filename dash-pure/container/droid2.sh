@@ -94,19 +94,23 @@ L12=$(cat /sys/block/loop12/dev 2>/dev/null); case "$L12" in *:*) ;; *) L12=7:96
 mkdir -p $D/dev/block; rm -f $D/dev/block/loop12; mknod $D/dev/block/loop12 b ${L12%%:*} ${L12##*:}
 [ -b /dev/loop12 ] || mknod /dev/loop12 b ${L12%%:*} ${L12##*:}
 DATA_OFF=4294967296; DATA_BLOCKS=4194304
-DATA_OK=0
+DATA_OK=0; rm -f /tmp/data-onherstelbaar
+FSCK=/tmp/e2fsck; T2=/tmp/tune2fs; MKFS=/tmp/mke2fs; RSZ=/tmp/resize2fs
+for t in $FSCK $T2 $MKFS $RSZ; do [ -x $t ] || echo "DATA: $t ontbreekt (hoort in het autostart-pakket)"; done
 if [ "${DASH_DATA_RAM:-0}" != 1 ] && losetup -o $DATA_OFF /dev/loop12 /dev/mmcblk0p53 2>/dev/null; then
   MAG=$(dd if=/dev/loop12 bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
   if [ "$MAG" != "53ef" ]; then
-    echo "DATA: geen bestandssysteem -> eerste keer formatteren (16 GiB ext4)"
-    chroot $D /system/bin/mke2fs -t ext4 -b 4096 -L userdata -E nodiscard /dev/block/loop12 $DATA_BLOCKS >/tmp/data-mkfs.log 2>&1
+    echo "DATA: geen bestandssysteem -> eerste keer formatteren (16 GiB ext4 + journal)"
+    if [ -x $MKFS ]; then
+      $MKFS -t ext4 -b 4096 -L userdata -E nodiscard -O ^orphan_file,^metadata_csum_seed -F /dev/loop12 $DATA_BLOCKS >/tmp/data-mkfs.log 2>&1
+    fi
     MAG=$(dd if=/dev/loop12 bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
     if [ "$MAG" != "53ef" ]; then
-      echo "DATA: chroot-mke2fs lukte niet -> host-mke2fs op p53 (blijvend)"
+      echo "DATA: statische mke2fs lukte niet -> busybox-mke2fs"
       mke2fs -b 4096 -L userdata /dev/loop12 $((DATA_BLOCKS * 4)) >>/tmp/data-mkfs.log 2>&1
     fi
   else
-    FSCK=/tmp/e2fsck; [ -x $FSCK ] || FSCK="chroot $D /system/bin/e2fsck"
+    [ -x $FSCK ] || FSCK=true
     $FSCK -p /dev/loop12 >/tmp/data-fsck.log 2>&1; FRC=$?; echo "DATA: e2fsck rc=$FRC ($(tail -1 /tmp/data-fsck.log))"
     if [ $((FRC & 4)) -ne 0 ]; then
       echo "DATA: e2fsck -p weigerde -> e2fsck -fy (reparatie)"
@@ -115,16 +119,25 @@ if [ "${DASH_DATA_RAM:-0}" != 1 ] && losetup -o $DATA_OFF /dev/loop12 /dev/mmcbl
     fi
     [ $FRC -ge 4 ] && { echo "DATA: onherstelbaar (rc=$FRC) -> RAM-terugval"; touch /tmp/data-onherstelbaar; }
   fi
-  T2=/tmp/tune2fs; [ -x $T2 ] || echo "DATA: /tmp/tune2fs ontbreekt in het pakket -> journal niet gecontroleerd"
-  if [ -x $T2 ] && [ ! -f /tmp/data-onherstelbaar ] && ! $T2 -l /dev/loop12 2>/dev/null | grep -q has_journal; then
-    $T2 -O has_journal /dev/loop12 >/tmp/data-journal.log 2>&1
-    if $T2 -l /dev/loop12 2>/dev/null | grep -q has_journal; then echo "DATA: journal toegevoegd"
-    else echo "DATA: journal toevoegen MISLUKT ($(tail -1 /tmp/data-journal.log))"; fi
+  if [ ! -f /tmp/data-onherstelbaar ] && [ -x $T2 ]; then
+    if ! $T2 -l /dev/loop12 2>/dev/null | grep -q has_journal; then
+      $T2 -O has_journal /dev/loop12 >/tmp/data-journal.log 2>&1
+      if $T2 -l /dev/loop12 2>/dev/null | grep -q has_journal; then echo "DATA: journal toegevoegd"
+      else echo "DATA: journal toevoegen MISLUKT ($(tail -1 /tmp/data-journal.log))"; fi
+    fi
+    BC=$($T2 -l /dev/loop12 2>/dev/null | awk -F: '/^Block count/{gsub(/ /,"",$2); print $2}')
+    if [ -n "$BC" ] && [ "$BC" -lt $DATA_BLOCKS ] && [ -x $RSZ ] && [ -x $FSCK ]; then
+      echo "DATA: $BC blokken < $DATA_BLOCKS -> vergroten naar 16 GiB"
+      $FSCK -f -y /dev/loop12 >/tmp/data-resize.log 2>&1 && $RSZ /dev/loop12 $DATA_BLOCKS >>/tmp/data-resize.log 2>&1
+      echo "DATA: vergroten rc=$? ($(tail -1 /tmp/data-resize.log))"
+    fi
   fi
   [ -f /tmp/data-onherstelbaar ] || { mount -t ext4 -o user_xattr,noatime /dev/loop12 $D/data 2>/dev/null && DATA_OK=1; }
   if [ "$DATA_OK" = 1 ]; then
     mkdir -p $D/data/local/tmp
-    for l in /tmp/data-fsck.log /tmp/data-fsck-fy.log /tmp/data-journal.log; do [ -f $l ] && cp $l $D/data/local/tmp/; done
+    for l in /tmp/data-mkfs.log /tmp/data-fsck.log /tmp/data-fsck-fy.log /tmp/data-journal.log /tmp/data-resize.log; do
+      [ -f $l ] && cp $l $D/data/local/tmp/
+    done
   fi
 fi
 if [ "$DATA_OK" = 1 ]; then

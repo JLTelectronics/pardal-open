@@ -12,6 +12,8 @@ factory state.
 - Linux or macOS with Python 3 and ~70 GB of free disk space.
 - [mtkclient](https://github.com/bkerler/mtkclient) in `~/mtkclient` (or set `MTKCLIENT`).
 - A USB-C cable.
+- Static e2fsprogs in `container/herstel/` (for the persistent `/data`): run `tools/bouw-e2fsprogs.sh` once
+  (works on aarch64 Linux, with docker/podman, or with an aarch64 cross-compiler). `check` tells you if they are missing.
 - The **LineageOS 20 GSI** (`arm64_bgN`, vndklite), downloaded yourself from the official LineageOS GSI builds.
 
 ## Entering BROM

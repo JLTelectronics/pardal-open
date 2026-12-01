@@ -1,8 +1,10 @@
 # DASH-PURE
 
 DASH-PURE is a small custom boot system for the DASH01 (MediaTek MT6771, round 480×480 screen).
-It boots a minimal Linux userland ("Pure") from `boot_a` and starts **Android 13 (LineageOS GSI)** in a
-container, with a custom launcher and Pardal. Ignition on → Pardal logo → Pardal.
+It starts **Android 13 (LineageOS GSI)** in a container, with a custom launcher and Pardal.
+The bootloader on `boot_a` is [**Ninho**](https://github.com/JLTelectronics/ninho), the open boot system:
+ignition on → Pardal logo → Pardal, and a tap within 2 seconds opens the Ninho menu
+(**Pardal · Linux · Recovery (USB) · Wipe Pardal data · Power off**). You can put your own Linux next to Pardal.
 
 > **Just want to install it?** Follow the [installation guide](../docs/DASH01-INSTALLEREN.md) and use the
 > [installer](installer/). The rest of this page is for people who want to build or change DASH-PURE.
@@ -17,7 +19,7 @@ Custom boot logo, boot animation and a recovery screen.
 | Folder | Contents |
 |---|---|
 | [`installer/`](installer) | `dash_installer.py`: check · backup · verify · install · restore. |
-| `initramfs/` | The Pure `/init` and the autostart hook that loads the autostart package at boot. |
+| `initramfs/` | The former Pure `/init` (replaced by Ninho; kept for reference). |
 | `container/` | `droid2.sh` builds the Android container (mounts, binds, stubs). |
 | `container/herstel/` | Everything that goes onto the device: `go.sh`, `autostart.sh`, `persist.sh`, boot animation, splash. |
 | `container/herstel/bediening/` | Remote tap/swipe helpers for testing over USB. |
@@ -26,15 +28,21 @@ Custom boot logo, boot animation and a recovery screen.
 
 ## How it boots
 
-1. The stock preloader and bootloader load `boot_a`: kernel + the Pure ramdisk.
-2. Pure `/init` brings up `/proc`, `/sys`, the watchdog, the backlight and a USB network (`usb0` = `10.0.0.1`).
-3. The autostart hook reads the **autostart package** from the userdata partition, checks its md5 and runs
-   `autostart.sh`. A recovery screen is shown for 3 seconds: tap it for the recovery menu.
-4. `go.sh` → `droid2.sh` starts Android `init` in its own PID namespace (network shared with Pure).
+1. The stock preloader and bootloader load `boot_a`: the DASH-PURE kernel with the Ninho ramdisk. The AVB footer
+   of the original `boot_a` stays at the end of the partition: without it the bootloader stops in *red state*.
+2. Ninho brings up the watchdog and the screen, shows "Pardal start…" for 2 seconds (tap for the menu) and then
+   sets up the USB network (`DASH-PURE-NET`, `10.0.0.1`, shell on port 2323 over USB only).
+3. Ninho reads the **autostart package** from the userdata partition, checks its md5 and runs `autostart.sh`.
+   No valid package (e.g. during installation): Ninho shows its recovery screen and the USB shell stays available.
+4. `go.sh` → `droid2.sh` starts Android `init` in its own PID namespace.
 5. Android starts the custom launcher, which opens Pardal.
 
+The Ninho menu works without a computer: **Wipe Pardal data** (asks for a second tap) clears the Android `/data`
+so it is rebuilt at the next start, and **Power off** switches the device off.
+
 Storage layout on userdata (`p53`): GSI at the start, the autostart package at 3.5 GiB
-(block 917504) and a persistent Android `/data` (ext4, 16 GiB) from 4 GiB.
+(block 917504), a persistent Android `/data` (ext4, 16 GiB) from 4 GiB and, optionally, the Ninho disk with
+your own Linux from 24 GiB.
 
 ### Persistent `/data` and power loss
 In a car the power can disappear at any moment, so `/data` must be ext4 **with a journal**. At every boot
@@ -102,6 +110,7 @@ This file is ignored by git.
 | Wi-Fi does not turn on | `dmesg \| grep WMT`; check `wifi.conf`. |
 | Not charging | `/tmp/laden.log` on the device. |
 | Screen does not wake on touch | `ps \| grep wekker`, `/tmp/wekker.log`. |
+| Red state / boot loop after changing `boot_a` | The AVB footer at the end of `boot_a` is missing. Restore `boot_a` from your backup via BROM; build Ninho images with `--avb-bron <backup>/boot_a.img` (the installer does this). |
 | Pardal boot logo keeps animating, Android never starts | Over USB: `grep ^DATA /tmp/droid.out` and `dmesg \| grep loop12`. *"Structure needs cleaning"* or *"mounted filesystem without journal"* = damaged `/data` (see *Persistent `/data` and power loss*); update the autostart package with `persist.sh`. Then check `chroot /droid /system/bin/logcat -d -b crash` for the first crash of `system_server`. |
 
 ## Licence

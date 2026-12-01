@@ -13,13 +13,16 @@ GSI_BRON = ("LineageOS 20 GSI (arm64_bgN, vndklite), officieel te downloaden bij
             "de LineageOS-GSI-builds. Verwachte bestandsnaam: "
             "lineage-20.0-*-arm64_bgN-vndklite-signed.img (~2,6 GB).")
 
-def plan(backupmap, gsi_pad):
+NINHO_SCHIJF_MB = 24576
+
+def plan(backupmap, gsi_pad, linux=None):
     return [
         {
             "fase": "BROM",
             "nr": 1,
-            "titel": "Eigen boot flashen",
-            "detail": "boot_a  <-  %s" % os.path.relpath(BOOT_IMG, PROJ),
+            "titel": "Ninho als bootloader flashen",
+            "detail": "boot_a  <-  Ninho + DASH-PURE-kernel (%s), AVB-voettekst uit je back-up"
+                      % os.path.relpath(BOOT_IMG, PROJ),
             "schrijft": "boot_a",
             "bron": BOOT_IMG,
         },
@@ -58,4 +61,12 @@ def plan(backupmap, gsi_pad):
             "schrijft": "p53 (blok %d)" % AUTO_BLK,
             "bron": os.path.join(PROJ, "container", "herstel", "persist.sh"),
         },
-    ]
+    ] + ([{
+            "fase": "USB-shell",
+            "nr": 6,
+            "titel": "Linux op de Ninho-schijf",
+            "detail": "%s vanaf %d GiB  <-  %s (via Ninho: build-linux + disk)"
+                      % (P53, NINHO_SCHIJF_MB >> 10, "Alpine Linux (download)" if linux == "alpine" else linux),
+            "schrijft": "p53 (vanaf %d GiB)" % (NINHO_SCHIJF_MB >> 10),
+            "bron": linux,
+        }] if linux else [])

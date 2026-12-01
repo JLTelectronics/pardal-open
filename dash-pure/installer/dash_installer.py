@@ -301,6 +301,23 @@ def cmd_install(a):
         ok("boot-image: %s (%s)" % (os.path.relpath(IP.BOOT_IMG, PROJ), _mb(IP.BOOT_IMG)))
     else:
         fout("boot-image ontbreekt: " + IP.BOOT_IMG); alles = False
+    if os.path.isfile(os.path.join(a.map, "boot_a.img")):
+        ok("boot_a uit back-up aanwezig (voor de AVB-voettekst van de Ninho-boot)")
+    else:
+        fout("boot_a.img ontbreekt in de back-up"); alles = False
+    import ninho_koppeling
+    nt, uitleg = ninho_koppeling.vind(ophalen=False)
+    if nt:
+        ok("Ninho: " + uitleg)
+    elif "nog niet opgehaald" in uitleg:
+        ok(uitleg)
+    else:
+        fout("Ninho: " + uitleg); alles = False
+    linux = getattr(a, "linux", None)
+    if linux and linux != "alpine" and not os.path.isfile(linux):
+        fout("Linux-rootfs niet gevonden: %s (of gebruik --linux alpine)" % linux); alles = False
+    elif linux:
+        ok("Linux erbij: %s" % ("Alpine Linux (wordt gedownload, checksum gecontroleerd)" if linux == "alpine" else linux))
     if os.path.isfile(os.path.join(a.map, "para.img")):
         ok("para uit back-up aanwezig (voor de 2 KB-BCB-wis)")
     else:
@@ -331,7 +348,7 @@ def cmd_install(a):
 
     kop("Het plan")
     print("  De unieke modem-/NV-partities en de eSIM blijven ONAANGEROERD.\n")
-    for s in IP.plan(a.map, gsi):
+    for s in IP.plan(a.map, gsi, linux):
         merk = kleur("[%s]" % s["fase"], "b")
         print("  %s  %d. %s" % (merk, s["nr"], s["titel"]))
         print("       %s" % s["detail"])
@@ -351,12 +368,15 @@ def cmd_install(a):
     argv = ["bash", script, os.path.abspath(a.map), os.path.abspath(gsi)]
     if getattr(a, "preloader", None):
         argv.append(os.path.abspath(a.preloader))
+    env = dict(os.environ)
+    if linux:
+        env["PARDAL_LINUX"] = linux if linux == "alpine" else os.path.abspath(linux)
     kop("Echte installatie starten (vraagt zo zelf om JA)")
-    print("  " + " ".join(argv))
-    return subprocess.call(argv)
+    print("  " + ("PARDAL_LINUX=%s " % env["PARDAL_LINUX"] if linux else "") + " ".join(argv))
+    return subprocess.call(argv, env=env)
 
 class _Args:
-    map = None; ja = False; preloader = None; gsi = None
+    map = None; ja = False; preloader = None; gsi = None; linux = None
     alles = False; userdata = False; zonder_userdata = False; doe_het_echt = False
 
 def _vraag(tekst, default=""):
@@ -398,6 +418,8 @@ def cmd_menu(_a):
         a.zonder_userdata = _ja("userdata (51 GB) overslaan?", "j")
         return cmd_backup(a)
     if keuze == "3":
+        l = _vraag("Ook Linux naast Pardal? (n / alpine / pad naar een arm64-rootfs-tarball)", "n")
+        a.linux = None if l.lower() in ("n", "nee", "") else (os.path.expanduser(l) if l != "alpine" else l)
         a.doe_het_echt = _ja("Echt flashen? (anders droge proef)", "n")
         return cmd_install(a)
     if keuze == "4":
@@ -427,6 +449,7 @@ def main():
             s.add_argument("--userdata", action="store_true", help="ook userdata (51 GB) terugzetten")
         if naam == "install":
             s.add_argument("--gsi", help="pad naar de GSI-image (anders automatisch gezocht)")
+            s.add_argument("--linux", help="ook Linux in het Ninho-menu: 'alpine' (download) of een arm64-rootfs-tarball")
             s.add_argument("--doe-het-echt", dest="doe_het_echt", action="store_true",
                            help="echt schrijven i.p.v. een droge proef")
     a = p.parse_args()

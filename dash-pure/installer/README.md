@@ -1,6 +1,8 @@
 # DASH01 installer
 
-Installs DASH-PURE (custom boot system + Android 13 + Pardal) on a DASH01. The first step is always a
+Installs DASH-PURE (Android 13 + Pardal) on a DASH01, with [Ninho](https://github.com/JLTelectronics/ninho) as the
+bootloader: Pardal starts by itself, and a tap during start-up opens the menu (Pardal, Linux, Recovery, Wipe Pardal
+data, Power off). Optionally the installer puts your own Linux next to Pardal. The first step is always a
 **complete, verified backup** of your own device. The installer talks to the device through the
 MediaTek BROM using [mtkclient](https://github.com/bkerler/mtkclient), so you can always get back to the
 factory state.
@@ -27,7 +29,12 @@ python3 dash_installer.py backup ~/dash-backup                   # 1. full backu
 python3 dash_installer.py verify ~/dash-backup                   # 2. verify the backup
 python3 dash_installer.py install ~/dash-backup --gsi <gsi.img>  # 3. dry run: shows the plan, writes nothing
 python3 dash_installer.py install ~/dash-backup --gsi <gsi.img> --doe-het-echt   # 4. install for real
+python3 dash_installer.py install ~/dash-backup --gsi <gsi.img> --linux alpine --doe-het-echt   # with Alpine Linux
 ```
+`--linux` takes `alpine` (downloaded and checksum-verified) or the path to your own arm64 rootfs tarball. Linux goes
+onto a Ninho disk at 24 GiB on userdata, past Pardal's Android `/data`.
+
+Ninho is fetched once at a fixed, verified commit (into `~/.cache/pardal`); set `NINHO_DIR` to use your own clone.
 
 Back to the original software:
 ```sh
@@ -41,9 +48,9 @@ Every step asks for confirmation (type `JA`) unless you pass `--ja`.
 ## What the installer changes
 | Partition | Change |
 |---|---|
-| `boot_a` | DASH-PURE kernel + init |
+| `boot_a` | DASH-PURE kernel + Ninho (the AVB footer of your own `boot_a` is kept; without it the bootloader stops in *red state*) |
 | `para` | only the first 2 KB (bootloader command block) cleared, so the modem loads normally |
-| `userdata` | GSI + autostart package |
+| `userdata` | GSI + autostart package (+ the Ninho disk with Linux at 24 GiB, if chosen) |
 
 Everything else stays as it is. The modem and identity partitions (`nvram`, `nvdata`, `nvcfg`, `proinfo`,
 `protect1/2`, `seccfg`, `persist`, `md1img*`, `md_udc`) are additionally copied to a separate `uniek/`

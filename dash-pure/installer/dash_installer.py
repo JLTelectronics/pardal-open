@@ -313,7 +313,7 @@ def cmd_install(a):
     persist = os.path.join(PROJ, "container", "herstel", "persist.sh")
     (ok if os.path.isfile(persist) else fout)("autostart-bouwer: container/herstel/persist.sh")
     herstel = os.path.join(PROJ, "container", "herstel")
-    nodig = ["km_clean.so", "i2c-dev.ko", "bindsh", "wekker", "e2fsck", "recovery", "DashLauncher.apk",
+    nodig = ["km_clean.so", "i2c-dev.ko", "bindsh", "wekker", "e2fsck", "tune2fs", "recovery", "DashLauncher.apk",
              "pardal-splash.raw", "pardal-boot.zip", "vfix/lib64/libpuresoftkeymasterdevice.so",
              "vfix/lib64/libkeymaster4support.so"]
     mist = [n for n in nodig if not os.path.isfile(os.path.join(herstel, n))]

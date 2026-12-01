@@ -7,12 +7,12 @@ sed -n "/^net()/,/^echo \"=== 1/p" $H/resetup.sh | sed "$ d" > /tmp/dash_fn.$$; 
 W=$(mktemp -d); mkdir -p $W/tmp/vlibs
 cp $H/../droid2.sh $W/droid2.sh
 cp $H/go.sh $H/autostart.sh $H/km_clean.so $W/tmp/
-cp $H/i2c-dev.ko $H/bindsh $H/wekker $H/e2fsck $H/recovery $H/pardal-splash.raw $H/pardal-boot.zip $W/tmp/
+cp $H/i2c-dev.ko $H/bindsh $H/wekker $H/e2fsck $H/tune2fs $H/recovery $H/pardal-splash.raw $H/pardal-boot.zip $W/tmp/
 cp -R $H/vfix/. $W/tmp/vlibs/
 cp "$PARDAL_APK" $W/tmp/pardal.apk
 cp $H/DashLauncher.apk $W/tmp/dashlauncher.apk
 [ -f $H/wifi.conf ] && cp $H/wifi.conf $W/tmp/dashwifi.conf
-chmod 755 $W/droid2.sh $W/tmp/go.sh $W/tmp/autostart.sh $W/tmp/recovery $W/tmp/wekker $W/tmp/bindsh $W/tmp/e2fsck
+chmod 755 $W/droid2.sh $W/tmp/go.sh $W/tmp/autostart.sh $W/tmp/recovery $W/tmp/wekker $W/tmp/bindsh $W/tmp/e2fsck $W/tmp/tune2fs
 COPYFILE_DISABLE=1 tar -C $W --format ustar -czf $W.tgz droid2.sh tmp
 LEN=$(wc -c <$W.tgz | tr -d ' '); MD5=$(md5 -q $W.tgz); rm -rf $W
 echo "pakket: $LEN B md5 $MD5"

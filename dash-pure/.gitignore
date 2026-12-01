@@ -10,6 +10,7 @@ kernel/
 *.apk
 container/herstel/vfix/
 container/herstel/e2fsck
+container/herstel/tune2fs
 container/herstel/bindsh
 container/herstel/wekker
 container/herstel/recovery
@@ -20,3 +21,4 @@ container/*.bak
 container/herstel/*.bak
 initramfs/root/bin/
 .DS_Store
+container/herstel/backup/

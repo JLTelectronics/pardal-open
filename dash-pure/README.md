@@ -36,6 +36,17 @@ Custom boot logo, boot animation and a recovery screen.
 Storage layout on userdata (`p53`): GSI at the start, the autostart package at 3.5 GiB
 (block 917504) and a persistent Android `/data` (ext4, 16 GiB) from 4 GiB.
 
+### Persistent `/data` and power loss
+In a car the power can disappear at any moment, so `/data` must be ext4 **with a journal**. At every boot
+`droid2.sh`:
+1. runs `e2fsck -p`; if that refuses ("RUN fsck MANUALLY") it repairs with `e2fsck -fy`;
+2. if the file system is still unrepairable, starts Android on a temporary `/data` in RAM instead of
+   mounting a broken one (otherwise Android never finishes booting and the boot logo keeps animating);
+3. adds a journal with `tune2fs` if it is missing. Older installations could have ended up with ext2
+   (no journal); updating the autostart package with `persist.sh` fixes those at the next boot.
+
+The logs are kept in `/data/local/tmp/data-*.log`.
+
 ## Development
 
 Set `DASHPURE` to the path of this folder; the scripts use it to find their files.
@@ -68,6 +79,8 @@ This file is ignored by git.
 | Push and run a binary | `tools/push.sh <name> [args]` |
 | Replace `/init` in a boot image | `tools/repack_init.py <in.img> <new-init> <out.img>` |
 | Boot logo / splash / boot animation | `tools/logo/mk_pardal_logo.py`, `tools/logo/mk_splash.py` |
+| `e2fsck` and `tune2fs` for `container/herstel/` | Static aarch64 build of [e2fsprogs](https://e2fsprogs.sourceforge.net/) 1.47: `./configure LDFLAGS=-static && make`, then copy `e2fsck/e2fsck` and `misc/tune2fs` (stripped). Android's own versions cannot be used: they need `/apex`, which is not mounted yet when `/data` is checked. |
+| Read Android binary XML (`ABX`) | `tools/abx.py <file>`: prints e.g. `packages.xml` or `users/0.xml` as text |
 
 ## Safety rules
 - Never write the modem and identity partitions (`nvram`, `nvdata`, `nvcfg`, `proinfo`, `protect1/2`,
@@ -85,6 +98,7 @@ This file is ignored by git.
 | Wi-Fi does not turn on | `dmesg \| grep WMT`; check `wifi.conf`. |
 | Not charging | `/tmp/laden.log` on the device. |
 | Screen does not wake on touch | `ps \| grep wekker`, `/tmp/wekker.log`. |
+| Pardal boot logo keeps animating, Android never starts | Over USB: `grep ^DATA /tmp/droid.out` and `dmesg \| grep loop12`. *"Structure needs cleaning"* or *"mounted filesystem without journal"* = damaged `/data` (see *Persistent `/data` and power loss*); update the autostart package with `persist.sh`. Then check `chroot /droid /system/bin/logcat -d -b crash` for the first crash of `system_server`. |
 
 ## Licence
 DASH-PURE is licensed under the [GNU GPLv3](../LICENSE).

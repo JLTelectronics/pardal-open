@@ -90,7 +90,9 @@ mkdir -p $D/dev/pts $D/dev/socket $D/dev/binderfs
 mount -t devpts devpts $D/dev/pts; mount -t binder binder $D/dev/binderfs 2>/dev/null
 mkdir -p $D/sys/fs/bpf 2>/dev/null; mount -t bpf bpf $D/sys/fs/bpf 2>/dev/null && echo "BPFFS: gemount"
 umount -l $D/data 2>/dev/null; losetup -d /dev/loop12 2>/dev/null
-mkdir -p $D/dev/block; mknod $D/dev/block/loop12 b 7 12 2>/dev/null; mknod /dev/loop12 b 7 12 2>/dev/null
+L12=$(cat /sys/block/loop12/dev 2>/dev/null); case "$L12" in *:*) ;; *) L12=7:96 ;; esac
+mkdir -p $D/dev/block; rm -f $D/dev/block/loop12; mknod $D/dev/block/loop12 b ${L12%%:*} ${L12##*:}
+[ -b /dev/loop12 ] || mknod /dev/loop12 b ${L12%%:*} ${L12##*:}
 DATA_OFF=4294967296; DATA_BLOCKS=4194304
 DATA_OK=0
 if [ "${DASH_DATA_RAM:-0}" != 1 ] && losetup -o $DATA_OFF /dev/loop12 /dev/mmcblk0p53 2>/dev/null; then
@@ -101,13 +103,29 @@ if [ "${DASH_DATA_RAM:-0}" != 1 ] && losetup -o $DATA_OFF /dev/loop12 /dev/mmcbl
     MAG=$(dd if=/dev/loop12 bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
     if [ "$MAG" != "53ef" ]; then
       echo "DATA: chroot-mke2fs lukte niet -> host-mke2fs op p53 (blijvend)"
-      mke2fs -b 4096 -L userdata /dev/loop12 $DATA_BLOCKS >>/tmp/data-mkfs.log 2>&1
+      mke2fs -b 4096 -L userdata /dev/loop12 $((DATA_BLOCKS * 4)) >>/tmp/data-mkfs.log 2>&1
     fi
   else
     FSCK=/tmp/e2fsck; [ -x $FSCK ] || FSCK="chroot $D /system/bin/e2fsck"
-    $FSCK -p /dev/loop12 >/tmp/data-fsck.log 2>&1; echo "DATA: e2fsck rc=$? ($(tail -1 /tmp/data-fsck.log))"
+    $FSCK -p /dev/loop12 >/tmp/data-fsck.log 2>&1; FRC=$?; echo "DATA: e2fsck rc=$FRC ($(tail -1 /tmp/data-fsck.log))"
+    if [ $((FRC & 4)) -ne 0 ]; then
+      echo "DATA: e2fsck -p weigerde -> e2fsck -fy (reparatie)"
+      $FSCK -fy /dev/loop12 >/tmp/data-fsck-fy.log 2>&1; FRC=$?
+      echo "DATA: e2fsck -fy rc=$FRC ($(tail -1 /tmp/data-fsck-fy.log))"
+    fi
+    [ $FRC -ge 4 ] && { echo "DATA: onherstelbaar (rc=$FRC) -> RAM-terugval"; touch /tmp/data-onherstelbaar; }
   fi
-  mount -t ext4 -o user_xattr,noatime /dev/loop12 $D/data 2>/dev/null && DATA_OK=1
+  T2=/tmp/tune2fs; [ -x $T2 ] || echo "DATA: /tmp/tune2fs ontbreekt in het pakket -> journal niet gecontroleerd"
+  if [ -x $T2 ] && [ ! -f /tmp/data-onherstelbaar ] && ! $T2 -l /dev/loop12 2>/dev/null | grep -q has_journal; then
+    $T2 -O has_journal /dev/loop12 >/tmp/data-journal.log 2>&1
+    if $T2 -l /dev/loop12 2>/dev/null | grep -q has_journal; then echo "DATA: journal toegevoegd"
+    else echo "DATA: journal toevoegen MISLUKT ($(tail -1 /tmp/data-journal.log))"; fi
+  fi
+  [ -f /tmp/data-onherstelbaar ] || { mount -t ext4 -o user_xattr,noatime /dev/loop12 $D/data 2>/dev/null && DATA_OK=1; }
+  if [ "$DATA_OK" = 1 ]; then
+    mkdir -p $D/data/local/tmp
+    for l in /tmp/data-fsck.log /tmp/data-fsck-fy.log /tmp/data-journal.log; do [ -f $l ] && cp $l $D/data/local/tmp/; done
+  fi
 fi
 if [ "$DATA_OK" = 1 ]; then
   echo "DATA-EXT4: BLIJVEND op p53+4GiB ($(df -h $D/data 2>/dev/null|tail -1|awk '{print $2" totaal, "$3" gebruikt"}'))"

@@ -285,7 +285,11 @@ if [ "${DASH_WIZARD:-0}" != 1 ]; then
     [ -d "$w" ] && { mkdir -p /tmp/leeg_wiz; mount --bind /tmp/leeg_wiz "$w" 2>/dev/null && echo "WIZARD-HIDE: $w"; }
   done
 fi
-if [ -f /tmp/dashlauncher.apk ] && [ -d "$D/system/app/EasterEgg" ]; then
+if [ -f /tmp/pardal.apk ] && [ -d "$D/system/app/BasicDreams" ] && [ "${DASH_LAUNCHER:-0}" != 1 ]; then
+  for l in "$D/system/system_ext/priv-app/TrebuchetQuickStep" "$D/system_ext/priv-app/TrebuchetQuickStep"; do
+    [ -d "$l" ] && { mkdir -p /tmp/leeg_l3; mount --bind /tmp/leeg_l3 "$l" 2>/dev/null && echo "LAUNCHER-HIDE: $l (Pardal is HOME)"; }
+  done
+elif [ -f /tmp/dashlauncher.apk ] && [ -d "$D/system/app/EasterEgg" ]; then
   mkdir -p /tmp/dashlauncherapp; cp /tmp/dashlauncher.apk /tmp/dashlauncherapp/DashLauncher.apk; chmod 644 /tmp/dashlauncherapp/DashLauncher.apk
   mount --bind /tmp/dashlauncherapp "$D/system/app/EasterEgg" 2>/dev/null && echo "DASHLAUNCHER-SYSAPP: gebonden over EasterEgg ($(wc -c </tmp/dashlauncherapp/DashLauncher.apk)B)"
   if [ "${DASH_STOCKLAUNCHER:-0}" != 1 ]; then

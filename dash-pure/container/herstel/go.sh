@@ -48,9 +48,14 @@ setsid sh -c '
   mkdir -p $C/data/local/tmp 2>/dev/null
   tr "\0" "\n" < /proc/$SSPID/environ 2>/dev/null | grep -E "^(BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|STANDALONE_SYSTEMSERVER_JARS|ANDROID_|PATH|LD_LIBRARY_PATH)=" > $C/data/local/tmp/ssenv
   echo "env-regels=$(wc -l <$C/data/local/tmp/ssenv)" >> /tmp/pardal.log
+  # installeren als de apk anders is dan de vorige keer, anders herstart Pardal en zie je het logo nog eens.
+  NIEUW=1; cmp -s /tmp/pardal.apk $C/data/local/tmp/pardal.apk && NIEUW=0
   cp /tmp/pardal.apk $C/data/local/tmp/pardal.apk 2>>/tmp/pardal.log; chmod 644 $C/data/local/tmp/pardal.apk 2>/dev/null
-  echo "apk=$(wc -c <$C/data/local/tmp/pardal.apk 2>/dev/null)B" >> /tmp/pardal.log
-  chroot $C /system/bin/sh -c "set -a; . /data/local/tmp/ssenv; set +a; /system/bin/settings put global device_provisioned 1; /system/bin/settings put secure user_setup_complete 1; /system/bin/settings put global device_name Pardal-Dash; /system/bin/settings put secure bluetooth_name Pardal-Dash; /system/bin/cmd bluetooth_manager enable; /system/bin/settings put global bluetooth_on 1; /system/bin/pm install -r -g -t /data/local/tmp/pardal.apk; /system/bin/am start -n com.pardal.app.dash/com.pardal.app.MainActivity" >> /tmp/pardal.log 2>&1
+  echo "apk=$(wc -c <$C/data/local/tmp/pardal.apk 2>/dev/null)B nieuw=$NIEUW" >> /tmp/pardal.log
+  INST=""; [ $NIEUW = 1 ] && INST="/system/bin/pm install -r -g -t /data/local/tmp/pardal.apk;"
+  WIFI=""; if [ -f /tmp/dashwifi.conf ]; then . /tmp/dashwifi.conf
+    [ -n "$SSID" ] && WIFI="/system/bin/cmd wifi set-wifi-enabled enabled; /system/bin/cmd wifi list-networks | grep -qF \"$SSID\" || /system/bin/cmd wifi connect-network \"$SSID\" wpa2 \"$PSK\";"; fi
+  nsenter -t $SSPID -m -p -r -w /system/bin/sh -c "set -a; . /data/local/tmp/ssenv; set +a; /system/bin/settings put global device_provisioned 1; /system/bin/settings put secure user_setup_complete 1; /system/bin/settings put global device_name Pardal-Dash; /system/bin/settings put secure bluetooth_name Pardal-Dash; /system/bin/cmd bluetooth_manager enable; /system/bin/settings put global bluetooth_on 1; $WIFI $INST" >> /tmp/pardal.log 2>&1
   echo "POST-BOOT klaar" >> /tmp/pardal.log
 ' </dev/null >/dev/null 2>&1 &
 setsid sh -c '

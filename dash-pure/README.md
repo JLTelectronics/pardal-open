@@ -1,7 +1,7 @@
 # DASH-PURE
 
 DASH-PURE is a small custom boot system for the DASH01 (MediaTek MT6771, round 480×480 screen).
-It starts **Android 13 (LineageOS GSI)** in a container, with a custom launcher and Pardal.
+It starts **Android 13 (LineageOS GSI)** in a container, with Pardal as the home screen.
 The bootloader on `boot_a` is [**Ninho**](https://github.com/JLTelectronics/ninho), the open boot system:
 ignition on → Pardal logo → Pardal, and a tap within 2 seconds opens the Ninho menu
 (**Pardal · Linux · Recovery (USB) · Wipe Pardal data · Power off**). You can put your own Linux next to Pardal.
@@ -35,7 +35,10 @@ Custom boot logo, boot animation and a recovery screen.
 3. Ninho reads the **autostart package** from the userdata partition, checks its md5 and runs `autostart.sh`.
    No valid package (e.g. during installation): Ninho shows its recovery screen and the USB shell stays available.
 4. `go.sh` → `droid2.sh` starts Android `init` in its own PID namespace.
-5. Android starts the custom launcher, which opens Pardal.
+5. Android starts Pardal directly: it is the home screen (HOME). After boot, `go.sh` disables the lock screen,
+   adds the Wi-Fi network from `wifi.conf` if Android does not know it yet, and reinstalls Pardal only when the
+   package contains a different APK (so there is no second boot logo). The older DashLauncher is skipped;
+   set `DASH_LAUNCHER=1` for `droid2.sh` to bring it back.
 
 The Ninho menu works without a computer: **Wipe Pardal data** (asks for a second tap) clears the Android `/data`
 so it is rebuilt at the next start, and **Power off** switches the device off.
@@ -75,10 +78,12 @@ available **only over USB** (never over Wi-Fi or 4G):
 nc 10.0.0.1 2323
 ```
 
-### Changing scripts, the launcher or the Wi-Fi config
+### Changing scripts, the Pardal APK or the Wi-Fi config
 1. Edit the files in `container/` or `container/herstel/`.
 2. Run `container/herstel/persist.sh`: it builds the autostart package, sends it to the device,
    writes it to userdata and verifies it.
+   The Pardal APK is not part of this repository: `persist.sh` takes it from `PARDAL_APK`
+   (default `build/Pardal-dash.apk`).
 3. Reboot the device. Re-flashing `boot_a` is only needed when `/init` itself changes.
 
 Wi-Fi credentials go in `container/herstel/wifi.conf` (copy `wifi.conf.voorbeeld`, `chmod 600`).

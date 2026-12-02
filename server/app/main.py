@@ -29,6 +29,10 @@ from . import cameras, config, europe, msi, ndw, sky, weather
 DATA = os.environ.get("ROADPING_DATA", "/data")
 DB_PATH = os.path.join(DATA, "roadping.db")
 MIN_CONFIRM = int(os.environ.get("ROADPING_MIN_CONFIRM", "3"))
+AUTO_KMH = 55
+AUTO_TTL = 10 * 60
+AUTO_MAX_PTS = 80
+AUTO_MAX_M = 15000
 MIN_GONE = int(os.environ.get("ROADPING_MIN_GONE", "2"))
 ONLINE_SECONDS = 180
 TRUST_AGE = int(os.environ.get("ROADPING_TRUST_AGE", "900"))
@@ -98,7 +102,9 @@ for _col in ("events ADD COLUMN valid INTEGER NOT NULL DEFAULT 1",
              "events ADD COLUMN iph TEXT",
              "devices ADD COLUMN drive_syncs INTEGER NOT NULL DEFAULT 0",
              "devices ADD COLUMN first_drive REAL",
-             "clusters ADD COLUMN place TEXT"):
+             "clusters ADD COLUMN place TEXT",
+             "clusters ADD COLUMN line TEXT",
+             "clusters ADD COLUMN auto INTEGER NOT NULL DEFAULT 0"):
     try:
         _db.execute("ALTER TABLE " + _col)
     except sqlite3.OperationalError:
@@ -271,6 +277,13 @@ def cluster_json(row, dev=None):
         "confirmed": confirmed is not None,
         "place": place or "",
     }
+    if len(row) > 11 and row[11]:
+        out["auto"] = True
+        if row[10]:
+            try:
+                out["line"] = json.loads(row[10])
+            except ValueError:
+                pass
     if dev is not None:
         out["mine"] = any(d == dev and k == "report" for d, k, _, _ in rows)
         out["voted"] = any(d == dev and k in ("yes", "no") for d, k, _, _ in rows)
@@ -302,7 +315,8 @@ def refresh(cid, now):
     if len(gone) >= MIN_GONE:
         q("UPDATE clusters SET removed=1 WHERE id=?", (cid,))
         return
-    if row[7] is None and len(confirmers) >= MIN_CONFIRM:
+    auto = len(row) > 11 and row[11]
+    if row[7] is None and len(confirmers) >= (1 if auto else MIN_CONFIRM):
         q("UPDATE clusters SET confirmed=? WHERE id=?", (now, cid))
         _geo_q.put(cid)
 
@@ -351,6 +365,9 @@ class ReportIn(BaseModel):
     lat: float = _f()
     lon: float = _f()
     bearing: float = _f(default=-1)
+    auto: bool = False
+    line: list[list[float]] | None = Field(default=None, max_length=AUTO_MAX_PTS)
+    kmh: float = _f(default=-1)
 
 class VoteIn(BaseModel):
     device: str = Field(max_length=64)
@@ -369,10 +386,39 @@ class SyncIn(BaseModel):
     official_lines: bool = True
     reports_hash: str = Field(default="", max_length=32)
 
+def _auto_line(line, lat, lon):
+    if not line:
+        return None
+    pts, tot = [], 0.0
+    for p in line:
+        if len(p) != 2 or not (-90 <= p[0] <= 90 and -180 <= p[1] <= 180):
+            raise HTTPException(400, "ongeldige lijn")
+        if pts:
+            tot += dist_m(pts[-1][0], pts[-1][1], p[0], p[1])
+        pts.append([round(p[0], 5), round(p[1], 5)])
+    if tot > AUTO_MAX_M or min(dist_m(lat, lon, a, b) for a, b in pts) > 300:
+        raise HTTPException(400, "ongeldige lijn")
+    return pts if len(pts) >= 2 else None
+
+def _auto_ok(dev, lat, lon, kmh, now):
+    if kmh < 0 or kmh >= AUTO_KMH:
+        return False
+    with _online_lock:
+        o = _online.get(dev)
+    if not o or now - o[0] > ONLINE_SECONDS:
+        return False
+    return dist_m(lat, lon, o[1], o[2]) < 2500
+
 @app.post("/v1/report")
 def report(r: ReportIn, req: Request):
     dev = dev_hash(r.device)
-    if not config.reportable(DATA, r.type):
+    if r.auto:
+        if r.type != 3:
+            raise HTTPException(400, "alleen file kan automatisch")
+        limit("auto:" + dev, 20, 900)
+        if not _auto_ok(dev, r.lat, r.lon, r.kmh, time.time()):
+            return {"counted": False, "reason": "auto_unverified"}
+    elif not config.reportable(DATA, r.type):
         raise HTTPException(400, "onbekende soort")
     if not config.in_report_area(DATA, r.lat, r.lon):
         raise HTTPException(400, "buiten het gebied")
@@ -385,14 +431,15 @@ def _report(r: ReportIn, dev, iph):
     now = time.time()
     seen_device(dev, now)
     ok, why = trusted(dev, r.lat, r.lon, now)
-    ttl = config.ttl_s(DATA, r.type)
+    ttl = AUTO_TTL if r.auto else config.ttl_s(DATA, r.type)
+    line = _auto_line(r.line, r.lat, r.lon) if r.auto else None
     brg = r.bearing % 360 if r.bearing >= 0 else -1
     row = find_cluster(r.type, r.lat, r.lon, brg, now)
     if row is None:
         with _db_lock:
             cur = _db.execute(
-                "INSERT INTO clusters(type,lat,lon,bearing,created,expires) VALUES(?,?,?,?,?,?)",
-                (r.type, r.lat, r.lon, brg, now, now + ttl))
+                "INSERT INTO clusters(type,lat,lon,bearing,created,expires,line,auto) VALUES(?,?,?,?,?,?,?,?)",
+                (r.type, r.lat, r.lon, brg, now, now + ttl, json.dumps(line) if line else None, 1 if r.auto else 0))
             cid = cur.lastrowid
     else:
         cid = row[0]
@@ -405,6 +452,8 @@ def _report(r: ReportIn, dev, iph):
             q("UPDATE clusters SET lat=?, lon=?, bearing=? WHERE id=?", (nlat, nlon, nbrg, cid))
         if ok:
             q("UPDATE clusters SET expires=MAX(expires, ?) WHERE id=?", (now + ttl, cid))
+        if ok and r.auto:
+            q("UPDATE clusters SET auto=1, line=COALESCE(?, line) WHERE id=?", (json.dumps(line) if line else None, cid))
     q("INSERT INTO events(cluster,dev,kind,t,valid,iph) VALUES(?,?,?,?,?,?)",
       (cid, dev, "report", now, 1 if ok else 0, iph))
     refresh(cid, now)

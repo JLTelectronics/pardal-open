@@ -96,6 +96,18 @@ CREATE TABLE IF NOT EXISTS devices (
     moved INTEGER NOT NULL DEFAULT 0, -- ooit >= MOVING_KMH gereden
     last_seen REAL NOT NULL DEFAULT 0
 );
+-- "nog aanwezig?" op flitsers/camera's (c:...) en officiële meldingen (i:...): één stem per toestel
+CREATE TABLE IF NOT EXISTS feedback (
+    key TEXT NOT NULL,
+    dev TEXT NOT NULL,
+    still INTEGER NOT NULL,
+    t REAL NOT NULL,
+    valid INTEGER NOT NULL,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    PRIMARY KEY (key, dev)
+);
+CREATE INDEX IF NOT EXISTS feedback_pos ON feedback(lat, lon);
 """
 )
 for _col in ("events ADD COLUMN valid INTEGER NOT NULL DEFAULT 1",
@@ -374,6 +386,13 @@ class VoteIn(BaseModel):
     id: int = Field(ge=1, le=2 ** 63 - 1)
     still: bool
 
+class FeedbackIn(BaseModel):
+    device: str = Field(max_length=64)
+    key: str = Field(min_length=3, max_length=160, pattern=r"^[ci]:[A-Za-z0-9_:.\-/]+$")
+    lat: float = _f()
+    lon: float = _f()
+    still: bool
+
 class SyncIn(BaseModel):
     device: str = Field(max_length=64)
     lat: float = _f()
@@ -502,6 +521,39 @@ def live_rows(lat, lon, radius_km, now, cap_km=60.0, extra="", args=()):
              (now, lat - dlat, lat + dlat, lon - dlon, lon + dlon) + tuple(args))
     return [r for r in rows if dist_m(lat, lon, r[2], r[3]) <= rad]
 
+FEEDBACK_WINDOW = {"c": 30 * 86400, "i": 6 * 3600}
+GONE_MIN = 2
+
+@app.post("/v1/feedback")
+def feedback(v: FeedbackIn, req: Request):
+    dev = dev_hash(v.device)
+    limit_ip(req, "feedback", 300, 900)
+    limit("feedback:" + dev, 60, 900)
+    if not (-90 <= v.lat <= 90 and -180 <= v.lon <= 180):
+        raise HTTPException(400, "ongeldige positie")
+    now = time.time()
+    with _flow_lock:
+        seen_device(dev, now)
+        ok, why = trusted(dev, v.lat, v.lon, now)
+        q("INSERT OR REPLACE INTO feedback(key,dev,still,t,valid,lat,lon) VALUES(?,?,?,?,?,?,?)",
+          (v.key, dev, 1 if v.still else 0, now, 1 if ok else 0, round(v.lat, 5), round(v.lon, 5)))
+    return {"ok": True, "counted": ok, "reason": why, "gone": v.key in gone_near(v.lat, v.lon, 2000, now)}
+
+def gone_near(lat, lon, radius_m, now):
+    dlat = radius_m / 111000.0
+    dlon = radius_m / (111000.0 * max(0.2, math.cos(math.radians(lat))))
+    rows = q("SELECT key, still, t, lat, lon FROM feedback WHERE valid=1 AND t>? "
+             "AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+             (now - max(FEEDBACK_WINDOW.values()), lat - dlat, lat + dlat, lon - dlon, lon + dlon))
+    tel = {}
+    for key, still, t, la, lo in rows:
+        if now - t > FEEDBACK_WINDOW.get(key[0], 0):
+            continue
+        n = tel.setdefault(key, [0, 0, la, lo])
+        n[0 if still else 1] += 1
+    return sorted(k for k, (ja, nee, la, lo) in tel.items()
+                  if nee >= GONE_MIN and nee > ja and dist_m(lat, lon, la, lo) <= radius_m)
+
 @app.post("/v1/sync")
 def sync(s: SyncIn, req: Request):
     dev = dev_hash(s.device)
@@ -524,6 +576,9 @@ def sync(s: SyncIn, req: Request):
     out["config_hash"] = config.hash_(DATA)
     if rh != s.reports_hash:
         out.update({"reports": reports, "pending": mine, "needed": MIN_CONFIRM})
+    gone = gone_near(s.lat, s.lon, 40000, now)
+    if gone:
+        out["gone"] = gone[:500]
     wx = weather.at(s.lat, s.lon, now)
     if wx:
         out["weather"] = wx

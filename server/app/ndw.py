@@ -5,6 +5,7 @@ import math
 import logging
 import threading
 import time
+import re
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -16,6 +17,11 @@ FEEDS = ["actueel_beeld.xml.gz", "veiligheidsgerelateerde_informatie_srti.xml.gz
          "planningsfeed_brugopeningen.xml.gz",
          "tijdelijke_verkeersmaatregelen_maximum_snelheden.xml.gz"]
 REFRESH = 60
+PLAN_FEED = "planningsfeed_wegwerkzaamheden_en_evenementen.xml.gz"
+PLAN_REFRESH = 900
+SYS_RE = re.compile(r"\b([1-4])\s*-\s*([0-4])\s*-?\s*systeem", re.I)
+_systems = []
+_plan_at = 0.0
 XSI = "{http://www.w3.org/2001/XMLSchema-instance}type"
 
 FILE, ACCIDENT, WORKS, OBSTACLE, CLOSURE, SPEED, REROUTE, WEATHER, BRIDGE, WRONGWAY, SHOULDER = \
@@ -173,6 +179,93 @@ def _parse(data, now, out):
                 "detail": detail,
             }
 
+def _parse_plan(data, now):
+    out = []
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) if data[:2] == b"\x1f\x8b" else io.BytesIO(data) as fh:
+        for _, el in ET.iterparse(fh, events=("end",)):
+            if not el.tag.endswith("}situationRecord"):
+                continue
+            rtype = (el.get(XSI) or "").split(":")[-1]
+            if "Works" not in rtype:
+                el.clear()
+                continue
+            texts, pos, f = [], [], {}
+            for x in el.iter():
+                tag = x.tag.split("}")[-1]
+                txt = (x.text or "").strip()
+                if not txt:
+                    continue
+                if tag == "value":
+                    texts.append(txt)
+                elif tag == "posList":
+                    pos.append(txt)
+                elif tag not in f:
+                    f[tag] = txt
+            el.clear()
+            hit = next(((t, m) for t in texts for m in [SYS_RE.search(t)] if m), None)
+            if not hit or not pos:
+                continue
+            start, end = _iso(f.get("overallStartTime")), _iso(f.get("overallEndTime"))
+            if (end and end < now) or (start and start > now + 15 * 60):
+                continue
+            nums = " ".join(pos).split()
+            try:
+                pts = [(float(nums[i]), float(nums[i + 1])) for i in range(0, len(nums) - 1, 2)]
+            except ValueError:
+                continue
+            step = max(1, len(pts) // 300)
+            name = next((t for t in texts if SYS_RE.search(t) and len(t) < 120), hit[0])
+            out.append({"sys": "%s-%s" % hit[1].groups(), "text": name, "line": pts[::step] + pts[-1:]})
+    return out
+
+def _seg_m(p, a, b):
+    k = math.cos(math.radians(p[0])) * 111320.0
+    ax, ay = (a[1] - p[1]) * k, (a[0] - p[0]) * 110540.0
+    bx, by = (b[1] - p[1]) * k, (b[0] - p[0]) * 110540.0
+    dx, dy = bx - ax, by - ay
+    t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)))
+    return math.hypot(ax + t * dx, ay + t * dy)
+
+def _system_at(it):
+    pts = it["line"] or [(it["lat"], it["lon"])]
+    pts = pts[:: max(1, len(pts) // 8)]
+    for sy in _systems:
+        ln = sy["line"]
+        la = [p[0] for p in ln]
+        lo = [p[1] for p in ln]
+        if not any(min(la) - 0.01 <= p[0] <= max(la) + 0.01 and min(lo) - 0.015 <= p[1] <= max(lo) + 0.015
+                   for p in pts):
+            continue
+        near = sum(1 for p in pts if any(_seg_m(p, ln[i], ln[i + 1]) < 150 for i in range(len(ln) - 1)))
+        if near * 2 >= len(pts):
+            return sy
+    return None
+
+def _mark_systems(lst):
+    for it in lst:
+        if it["type"] not in (WORKS, CLOSURE) or it["planned"]:
+            continue
+        sy = _system_at(it)
+        if sy:
+            it["akey"] = "ANDERE WEGHELFT"
+            it["label"] = "Andere weghelft (%s-systeem)" % sy["sys"]
+            it["sys"] = sy["sys"]
+            it["sys_text"] = sy["text"]
+
+def _refresh_plan(now):
+    global _systems, _plan_at
+    if now - _plan_at < PLAN_REFRESH:
+        return
+    _plan_at = now
+    try:
+        req = urllib.request.Request(BASE + PLAN_FEED, headers={"User-Agent": "Pardal-server"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = r.read(80 * 1024 * 1024)
+        _systems = _parse_plan(data, now)
+        log.info("NDW-planning: %d rijbaanwissels", len(_systems))
+    except Exception as e:
+        log.warning("NDW-planning mislukt: %s", e)
+
 def _app_label(typ, label, f, planned):
     if planned:
         return ""
@@ -224,6 +317,11 @@ def refresh_once():
             errors.append("%s: %s" % (name, e))
             log.warning("NDW %s mislukt: %s", name, e)
     lst = list(items.values())
+    _refresh_plan(now)
+    try:
+        _mark_systems(lst)
+    except Exception:
+        log.exception("rijbaanwissels markeren mislukt")
     with _lock:
         if lst or not _state["items"]:
             _state["items"] = lst
